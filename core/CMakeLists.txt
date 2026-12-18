@@ -1,5 +1,6 @@
 # core/CMakeLists.txt
 add_library(utree_core STATIC
+    src/filter.cpp
     src/tree.cpp
     src/dump.cpp
 )

@@ -1,5 +1,6 @@
 // core/src/dump.cpp
 #include "utree/dump.hpp"
+#include "utree/filter.hpp"
 
 #include <array>
 #include <vector>
@@ -12,82 +13,15 @@
 
 
 namespace fs = std::filesystem;
+
 static constexpr std::size_t BINARY_PROBE_BYTES = 8192;
 static constexpr std::streamsize IO_CHUNK = 65536;
 
+
+
+
+
 namespace utree {
-static bool glob_match(const std::string& pattern, const std::string& name) {
-    if (pattern.empty()) {
-        return name.empty();
-    }
-    
-    if (pattern[0] == '*') {
-        const std::string suffix = pattern.substr(1);
-        
-        if (suffix.size() > name.size()) {
-            return false;
-        }
-
-        return name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0;
-    }
-
-    return pattern == name;
-}
-
-static bool matches_any(const std::string& name, const std::set<std::string>& patterns) {
-    for (const auto& p : patterns) {
-        if (glob_match(p, name)) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-static bool is_glob(const std::string& pattern) {
-    return pattern.find('*') != std::string::npos;
-}
-
-static bool is_exact_include_match(const std::string& name, const std::set<std::string>& include) {
-    for (const auto& p : include) {
-        if (!is_glob(p) && p == name) {
-            return true;
-        }
-    } 
-
-    return false;
-}
-
-static bool subtree_has_included_content(
-    const fs::path& dir,
-    const std::set<std::string>& exclude,
-    const std::set<std::string>& include
-) {
-    for (const auto& e : fs::directory_iterator(dir)) {
-        const std::string name = e.path().filename().string();
-
-        if (matches_any(name, exclude)) {
-            continue;
-        }
-
-        if (e.is_regular_file()) {
-            if (matches_any(name, include)) {
-                return true;
-            }
-        } else if (e.is_directory()) {
-            if (is_exact_include_match(name, include)) {
-                return true;
-            }
-
-            if (subtree_has_included_content(e.path(), exclude, include)) {
-                return true;
-            }
-        }
-    }
-
-    return false;
-}
-
 static bool is_binary(const fs::path& path) {
     std::ifstream f(path, std::ios::binary);
 
@@ -104,8 +38,10 @@ static bool is_binary(const fs::path& path) {
         }
     }
 
+
     return false;
 }
+
 
 static void copy_stream(std::ifstream& src, std::ostream& dst) {
     std::array<char, IO_CHUNK> buf;
@@ -115,6 +51,7 @@ static void copy_stream(std::ifstream& src, std::ostream& dst) {
     }
 }
 
+
 static std::size_t count_lines(std::ifstream& src) {
     std::size_t count = 0;
     std::string line;
@@ -123,8 +60,10 @@ static std::size_t count_lines(std::ifstream& src) {
         ++count;
     }
 
+
     return count;
 }
+
 
 static int digit_width(std::size_t value) {
     int width = 1;
@@ -134,8 +73,10 @@ static int digit_width(std::size_t value) {
         ++width;
     }
 
+
     return width;
 }
+
 
 static void copy_stream_numbered(std::ifstream& src, std::ostream& dst) {
     const std::size_t total_lines = count_lines(src);
@@ -153,11 +94,13 @@ static void copy_stream_numbered(std::ifstream& src, std::ostream& dst) {
     }
 }
 
+
 static TreeResult walk(
     const fs::path& base,
     const fs::path& current,
-    const std::set<std::string>& exclude,
-    const std::set<std::string>& include,
+    const std::string& relative_dir,
+    const PatternMatcher& exclude,
+    const PatternMatcher& include,
     std::ostream& out,
     DumpMode mode,
     const fs::path& skip_canonical,
@@ -169,57 +112,58 @@ static TreeResult walk(
     std::vector<fs::directory_entry> entries;
     entries.reserve(64);
 
+
     for (const auto& e : fs::directory_iterator(current)) {
         const std::string name = e.path().filename().string();
+        const std::string relative_path = join_relative_path(relative_dir, name);
 
-        if (matches_any(name, exclude)) {
+        if (!is_entry_selected(e, name, relative_path, exclude, include, force_include)) {
             continue;
         }
 
         if (!skip_canonical.empty() && e.is_regular_file()) {
             std::error_code ec;
-            
+
             const auto canon = fs::canonical(e.path(), ec);
-            
+
             if (!ec && canon == skip_canonical) {
                 continue;
-            }
-        }
-
-        if (e.is_regular_file()) {
-            if (!force_include && !matches_any(name, include)) {
-                continue;
-            }
-        } else if (e.is_directory()) {
-            if (!force_include) {
-                const bool exact_match = is_exact_include_match(name, include);
-                
-                if (!exact_match && !subtree_has_included_content(e.path(), exclude, include)) {
-                    continue;
-                }
             }
         }
 
         entries.push_back(e);
     }
 
+
     std::sort(entries.begin(), entries.end(), [](const fs::directory_entry& a, const fs::directory_entry& b) {
         auto lower = [](std::string s) -> std::string {
             std::transform(s.begin(), s.end(), s.begin(), ::tolower);
-            
+
             return s;
         };
 
         return lower(a.path().filename().string()) < lower(b.path().filename().string());
     });
 
+
     for (const auto& entry : entries) {
         if (entry.is_directory()) {
             ++dir_count;
             const std::string entry_name = entry.path().filename().string();
-            const bool child_force = force_include || is_exact_include_match(entry_name, include);
-            auto [sub_dirs, sub_files] = walk(base, entry.path(), exclude, include, out, mode, skip_canonical, child_force);
-            
+            const std::string entry_relative_path = join_relative_path(relative_dir, entry_name);
+            const bool child_force = force_include || include.matches_exactly(entry_name, entry_relative_path);
+            auto [sub_dirs, sub_files] = walk(
+                base,
+                entry.path(),
+                entry_relative_path,
+                exclude,
+                include,
+                out,
+                mode,
+                skip_canonical,
+                child_force
+            );
+
             dir_count += sub_dirs;
             file_count += sub_files;
         } else if (entry.is_regular_file()) {
@@ -246,22 +190,30 @@ static TreeResult walk(
             } else {
                 out << "[could not read file]\n";
             }
-            
+
             out << '\n';
         }
     }
-    
+
+
     return {dir_count, file_count};
 }
+
 
 TreeResult dump_files(
     const fs::path& base,
     const std::set<std::string>& exclude,
     const std::set<std::string>& include,
+
     std::ostream& out,
     DumpMode mode,
+    
     const fs::path& skip_canonical
 ) {
-    return walk(base, base, exclude, include, out, mode, skip_canonical, include.empty());
+    const PatternMatcher exclude_matcher(exclude);
+    const PatternMatcher include_matcher(include);
+
+
+    return walk(base, base, "", exclude_matcher, include_matcher, out, mode, skip_canonical, include_matcher.empty());
 }
 }

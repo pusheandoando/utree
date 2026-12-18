@@ -17,6 +17,10 @@ static constexpr const char* kVersion = UTREE_VERSION;
 
 namespace fs = std::filesystem;
 
+
+
+
+
 static void print_help(const char* prog) {
     std::cout
         << "Universal Tree (utree) " << kVersion << " - Written by Christian (@pusheandoando)\n"
@@ -27,8 +31,12 @@ static void print_help(const char* prog) {
         << '\n'
         << "Options:\n"
         << "  -e, --exclude <items>   Comma-separated names/patterns to exclude (e.g. node_modules,*.o)\n"
+        << "                          An item without '/' matches a name at any depth\n"
+        << "                          An item with '/' is a path relative to <path> (e.g. /src/legacy)\n"
+        << "                          and matches only that exact location\n"
         << "                          Can be specified multiple times\n"
         << "  -i, --include <items>   Comma-separated names/patterns to include exclusively\n"
+        << "                          Follows the same name/path rules as --exclude\n"
         << "                          Can be specified multiple times\n"
         << "  --dump[=<mode>]         Print file contents with relative paths and summary\n"
         << "                          mode is 'plain' (default) or 'numbered'\n"
@@ -37,6 +45,7 @@ static void print_help(const char* prog) {
         << "  -h, --help              Show this help message\n"
         << '\n';
 }
+
 
 static void append_tokens(const std::string& raw, std::set<std::string>& out) {
     std::istringstream ss(raw);
@@ -52,6 +61,7 @@ static void append_tokens(const std::string& raw, std::set<std::string>& out) {
     }
 }
 
+
 static std::string ensure_txt(const std::string& path) {
     const std::string suffix = ".txt";
     std::string base = path;
@@ -60,8 +70,13 @@ static std::string ensure_txt(const std::string& path) {
         base.erase(base.size() - suffix.size());
     }
 
+
     return base + suffix;
 }
+
+
+
+
 
 int main(int argc, char* argv[]) {
     if (argc < 2) {
@@ -76,6 +91,7 @@ int main(int argc, char* argv[]) {
     utree::DumpMode dump_mode = utree::DumpMode::Plain;
     std::string output_path;
 
+    
     for (int i = 1; i < argc; ++i) {
         const std::string arg(argv[i]);
 
@@ -157,5 +173,6 @@ int main(int argc, char* argv[]) {
         out->flush();
     }
 
+    
     return 0;
 }
